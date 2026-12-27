@@ -217,7 +217,7 @@ class EPFocusFile:
 
 def write_focus_ep(path, source, *, max_file_bytes, bits=8, loss=5, distance=4,
                    check_cancel=lambda: None, scratch_dir, admit_file_extent=None,
-                   progress=lambda current, total: None):
+                   progress=lambda current, total: None, parallel_generate=True):
     """Stream and verify each focus plane, then seal the single output in source order."""
     source.stack.validate("ep")
     positions = source.stack.positions_um
@@ -260,7 +260,7 @@ def write_focus_ep(path, source, *, max_file_bytes, bits=8, loss=5, distance=4,
         report = write_ep_streaming_artifact(
             scratch, metadata, partial(source.read, i), max_file_bytes=remaining,
             max_workspace_bytes=remaining, jxl_distance=distance, check_cancel=check_cancel,
-            admit_file_extent=admit, progress=advanced,
+            admit_file_extent=admit, progress=advanced, parallel_generate=parallel_generate,
         )
         check_cancel()
         with scratch.open("rb") as f:

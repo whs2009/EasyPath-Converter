@@ -95,7 +95,7 @@ def _facts(path):
     return value
 
 def convert(path, directory, stem, fmt="ep", *, bits=8, loss=5, distance=4,
-            assume_srgb=False, facts=None, stop=lambda: None, progress=lambda value: None):
+            assume_srgb=False, facts=None, stop=lambda: None, progress=lambda value: None, parallel_generate=True):
     dest = output_path(directory, stem, fmt)
     path = Path(path).resolve(strict=True)
     if not path.is_file() or os.path.lexists(dest):
@@ -148,14 +148,16 @@ def convert(path, directory, stem, fmt="ep", *, bits=8, loss=5, distance=4,
             if stack:
                 from .transform_focus import write_focus_work
                 report = write_focus_work(source, work, fmt, bits=bits, loss=loss, distance=distance,
-                    dicom=options.dicom, thickness_um=options.focal_thickness_um, progress=tiles, **args)
+                    dicom=options.dicom, thickness_um=options.focal_thickness_um, progress=tiles,
+                    parallel_generate=parallel_generate, **args)
             elif fmt == "ep":
                 from .ep_stream_writer import write_ep_streaming_artifact
                 from .ep_volume_color import ep_volume_color
                 from .ep_source_reads import ep_writer_reads
                 with ep_volume_color(source) as left, ep_writer_reads(source, left) as (read, pending):
                     report = write_ep_streaming_artifact(artifact, meta, read, max_pending_bytes=pending,
-                        max_workspace_bytes=maximum, jxl_distance=distance, progress=tiles, **args)
+                        max_workspace_bytes=maximum, jxl_distance=distance, progress=tiles,
+                        parallel_generate=parallel_generate, **args)
             else:
                 from .transform_pyramid import RGBPyramid
                 with RGBPyramid.build(work/"reference", meta, source.read_plane,

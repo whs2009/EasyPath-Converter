@@ -53,6 +53,10 @@ def accept(exe, parent=None):
                 run(args)
                 dest=out/(name+"."+fmt)
                 if fmt=="ep":
+                    limited = args.copy()
+                    limited[limited.index("--name")+1] = name + " limited"
+                    run(limited + ["--no-parallel-generate"])
+                    assert (out / (name + " limited.ep")).read_bytes() == dest.read_bytes()
                     with open_ep_path(dest) as ep:
                         for i,r in enumerate(rasters):
                             got=ep.read_region(*([i] if is_stack else []),0,0,0,347,223)

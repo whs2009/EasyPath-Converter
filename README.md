@@ -27,6 +27,8 @@ On Windows, compare `Get-FileHash .\<filename> -Algorithm SHA256` with the publi
 4. Use the embedded color profile when available; confirm sRGB only if appropriate. DICOM requires verified acquisition/specimen facts and geometry. A DICOM result is a directory named `<stem>.dcm` containing separate instances. Keep it intact. See the [field guide](tools/format_converter/USER-GUIDE.md).
 5. Start the batch. Each file has a separate result; cancellation does not delete already completed outputs. Supported focal stacks preserve their planes. EP supports up to 20 matched planes, with a 500,000 x 500,000 per-plane ceiling; lossless TIFF/DICOM cap the long and short axes at 200,000 and 100,000 pixels per plane. Other bounds and geometry checks still apply.
 
+**Parallel generate** is on by default for EP. It uses the logical CPUs available to the process, reserving six where possible. Turning it off limits generation to two threads. At least one is always used. Both modes verify the finished tiles before publishing. TIFF and DICOM are unchanged. For a single file on the command line, use `--no-parallel-generate` to turn it off.
+
 ## Understand EP
 
 Read the [byte-level EP specification](docs/ep-format.md) and [minimal independent writer](docs/minimal_ep.py) for the header, metadata, tile index, precision, JPEG XL/solid records, memory layout and stack envelope. [Preliminary benchmarks](docs/preliminary-benchmarks.md) report original and output sizes, conversion time and matched original-SDK versus EP tissue reads for NDPI, MRXS, iSyntax, BIF and four SVS slides. Broader validation is planned.

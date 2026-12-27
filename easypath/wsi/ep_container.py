@@ -350,19 +350,36 @@ class EPFile:
                 return self._region(index, 0, 0, plane.width, plane.height)
         raise KeyError(name)
 
-    def validate_all_tiles(self, check_cancel=lambda: None, *, inspect_tile=None):
-        for plane, size in enumerate(self._metadata.planes):
-            for ty in range(size.rows):
-                for tx in range(size.columns):
-                    check_cancel()
-                    pixels = self._decode(plane, tx, ty, cache=False)
-                    valid_w, valid_h = min(TILE_SIZE, size.width - tx*TILE_SIZE), min(TILE_SIZE, size.height - ty*TILE_SIZE)
-                    exact_padding = (self._metadata.profile == "rgb8-jxl-lossless-v1" or
-                                     self._metadata.maximum_nrmse_percent == 0 or plane >= len(self._metadata.levels))
-                    if exact_padding and (not np.all(pixels[valid_h:] == 255) or not np.all(pixels[:valid_h, valid_w:] == 255)):
-                        raise EPError("EP edge padding is not white.")
-                    if inspect_tile is not None:
-                        inspect_tile(plane, tx*TILE_SIZE, ty*TILE_SIZE, pixels[:valid_h, :valid_w])
+    def validate_all_tiles(self, check_cancel=lambda: None, *, inspect_tile=None, _replay_lanes=1):
+        from .ep_generation import ordered_tiles
+
+        def decode(plane, tx, ty, payload):
+            return plane, tx, ty, self._decode_pixels(plane, tx, ty, payload)
+
+        def inspect(result):
+            plane, tx, ty, pixels = result
+            size = self._metadata.planes[plane]
+            self._check_identity()
+            valid_w, valid_h = min(TILE_SIZE, size.width - tx*TILE_SIZE), min(TILE_SIZE, size.height - ty*TILE_SIZE)
+            exact_padding = (self._metadata.profile == "rgb8-jxl-lossless-v1" or
+                             self._metadata.maximum_nrmse_percent == 0 or plane >= len(self._metadata.levels))
+            if exact_padding and (not np.all(pixels[valid_h:] == 255) or not np.all(pixels[:valid_h, valid_w:] == 255)):
+                raise EPError("EP edge padding is not white.")
+            if inspect_tile is not None:
+                inspect_tile(plane, tx*TILE_SIZE, ty*TILE_SIZE, pixels[:valid_h, :valid_w])
+
+        # The writer reopens pending files without a native host decoder.
+        # Keep all file access and inspection callbacks on the caller's thread.
+        lanes = _replay_lanes if self._host_decoder is None else 1
+        with ordered_tiles(lanes, decode, inspect, check_cancel) as submit:
+            for plane, size in enumerate(self._metadata.planes):
+                for ty in range(size.rows):
+                    for tx in range(size.columns):
+                        if lanes == 1:
+                            check_cancel()
+                            inspect((plane, tx, ty, self._decode(plane, tx, ty, cache=False)))
+                        else:
+                            submit(plane, tx, ty, self._tile(plane, tx, ty))
 
     def close(self):
         with self._lock:

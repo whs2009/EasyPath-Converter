@@ -25,7 +25,7 @@
 #define EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 namespace fs = std::filesystem;
-using Run = int (*)(const char*, const char*, const char*, const char*, int, int, int, int,
+using Run = int (*)(const char*, const char*, const char*, const char*, int, int, int, int, int,
                     const char*, int (*)(), void (*)(double), char*, int);
 static std::atomic<bool> canceled;
 static std::atomic<double> progress;
@@ -44,7 +44,8 @@ public:
     Fl_Input folder{160,282,450,30,"Destination folder"};
     Fl_Button browse{625,282,180,30,"Choose folder..."};
     Fl_Choice format{160,329,178,30,"Format"},bits{397,329,60,30,"Bits"},loss{541,329,60,30,"Error %"},distance{700,329,80,30,"Distance"};
-    Fl_Check_Button srgb{160,378,630,28,"Assume sRGB if a source has no embedded color profile"};
+    Fl_Check_Button parallel{20,378,204,28,"Parallel generate"};
+    Fl_Check_Button srgb{248,378,562,28,"Assume sRGB if a source has no embedded color profile"};
     Fl_Box hint{20,419,790,30};
     Fl_Progress bar{20,475,580,28};
     Fl_Button start{625,474,180,32,"Convert files"};
@@ -61,6 +62,7 @@ public:
         list.align(FL_ALIGN_TOP_LEFT);list.format_char(0);list.column_char(0);
         message.align(FL_ALIGN_INSIDE|FL_ALIGN_LEFT);hint.align(FL_ALIGN_INSIDE|FL_ALIGN_LEFT);
         format.add("EasyPath (.ep)|Lossless TIFF|Lossless DICOM WSI");format.value(0);
+        parallel.value(1);parallel.tooltip("EP: reserve six CPU threads. Off: use at most two threads.");
         for(int i=5;i<=8;i++)bits.add(std::to_string(i).c_str());bits.value(3);
         for(int i=0;i<=15;i++)loss.add(std::to_string(i).c_str());loss.value(5);
         for(int i=1;i<=15;i++)distance.add(std::to_string(i).c_str());distance.value(3);
@@ -87,7 +89,8 @@ public:
                 list.add("");refresh(static_cast<int>(rows.size()-1));}}
         if(!rows.empty()){list.value(static_cast<int>(rows.size()));selection();}}
     void options(){bool ep=format.value()==0;
-        if(ep){bits.activate();loss.activate();}else{bits.deactivate();loss.deactivate();}
+        if(ep){bits.activate();loss.activate();parallel.activate();}
+        else{bits.deactivate();loss.deactivate();parallel.deactivate();}
         if(ep&&loss.value())distance.activate();else distance.deactivate();
         if(format.value()==2)facts.activate();else facts.deactivate();
         hint.copy_label(!ep?(format.value()==2?"One DICOM instance set per slide. Select verified source facts for each input.":"Lossless pyramidal TIFF. Existing files are never replaced."):
@@ -97,14 +100,14 @@ public:
     void run(){if(busy)return;if(rows.empty()||!*folder.value()){fl_alert("Select input slides and a destination folder.");return;}
         std::string dir=folder.value(),fmt=std::vector<std::string>{"ep","tiff","dcm"}.at(format.value());
         for(const auto& r:rows)if(r.name.empty()||(fmt=="dcm"&&r.facts.empty())){fl_alert("Each input needs an output name and, for DICOM, a source facts file.");return;}
-        int b=bits.value()+5,e=loss.value(),d=distance.value()+1,s=srgb.value();
+        int b=bits.value()+5,e=loss.value(),d=distance.value()+1,s=srgb.value(),p=parallel.value();
         for(unsigned i=0;i<rows.size();i++){rows[i].status="Queued";refresh(i);}
         auto jobs=rows;canceled=false;finished=false;progress=0;busy=true;controls.deactivate();start.deactivate();cancel.activate();
-        worker=std::thread([this,jobs,dir,fmt,b,e,d,s]{
+        worker=std::thread([this,jobs,dir,fmt,b,e,d,s,p]{
             for(unsigned i=0;i<jobs.size();i++){
                 if(stopping()){post(i,"Canceled");continue;}
                 const auto& r=jobs[i];post(i,"Converting");progress=0;char error[2048]={};
-                int code=engine(r.path.c_str(),dir.c_str(),r.name.c_str(),fmt.c_str(),b,e,d,s,r.facts.c_str(),stopping,advanced,error,sizeof error);
+                int code=engine(r.path.c_str(),dir.c_str(),r.name.c_str(),fmt.c_str(),b,e,d,s,p,r.facts.c_str(),stopping,advanced,error,sizeof error);
                 post(i,!code?"Completed":stopping()?"Canceled":std::string("Failed: ")+error);
             }finished=true;
         });}
@@ -117,6 +120,6 @@ EXPORT int converter_show(Run fn,int smoke){
     if(!fn)return 2;Fl::scheme("gtk+");Desktop ui(fn);
     if(smoke&2)ui.win.label("EasyPath Format Converter | Hospital Research - Nonprofit Use");
     ui.win.show();
-    if(smoke&1){Fl::check();ui.win.hide();return ui.format.value()==0&&ui.bits.value()==3&&ui.loss.value()==5&&ui.distance.value()==3?0:1;}
+    if(smoke&1){Fl::check();ui.win.hide();return ui.format.value()==0&&ui.bits.value()==3&&ui.loss.value()==5&&ui.distance.value()==3&&ui.parallel.value()==1?0:1;}
     while(ui.win.shown()){Fl::wait(.12);ui.tick();}return 0;
 }

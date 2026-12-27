@@ -15,7 +15,7 @@ from .transform_pyramid import RGBPyramid
 from .transform_pyramid import reference_workspace_bytes
 
 def write_focus_work(source,work,fmt,*,max_file_bytes,bits,loss,distance,dicom,thickness_um,check_cancel,
-                     admit_file_extent=None, progress=lambda current,total:None):
+                     admit_file_extent=None, progress=lambda current,total:None, parallel_generate=True):
     source.stack.validate(fmt)
     if hasattr(source,"auxiliary") and fmt!="ep":
         raise EPError("NDPI focal-volume export currently supports a new EP only.")
@@ -31,7 +31,7 @@ def write_focus_work(source,work,fmt,*,max_file_bytes,bits,loss,distance,dicom,t
         from .ep_focus import write_focus_ep
         report = write_focus_ep(dest, source, bits=bits, loss=loss, distance=distance,
             scratch_dir=reference, max_file_bytes=max_file_bytes, check_cancel=check_cancel,
-            admit_file_extent=admit_file_extent, progress=progress)
+            admit_file_extent=admit_file_extent, progress=progress, parallel_generate=parallel_generate)
         source.check()
         check_cancel()
         return report

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
+
+from .ep_codec import single_threaded_decode
+from .ep_generation import generation_threads, ordered_tiles
 
 import os
 
@@ -92,7 +96,7 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
                                 max_workspace_bytes, max_pending_bytes=DEFAULT_PENDING_BYTES, jxl_distance=4,
                                 uniform_cache_bytes=DEFAULT_UNIFORM_CACHE_BYTES,
                                 check_cancel=lambda: None, progress=lambda current, total: None,
-                                admit_file_extent=None):
+                                admit_file_extent=None, parallel_generate=True):
     """Retain failed partials/spools; only the existing publisher registers results.
 
     Each decoded payload is checked against its live canonical reference. Its
@@ -114,6 +118,9 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
     uniform_cache = UniformTileCache(uniform_cache_bytes)
     raw = metadata.to_bytes()
     count = sum(p.tiles for p in metadata.planes)
+    threads = generation_threads(parallel_generate)
+    # Reserve one lane for source I/O and pyramid construction.
+    lanes = min(count, max(1, threads - 1))
     index_at = HEADER.size + len(raw)
     payload_at = index_at + count*ENTRY.size
     if payload_at + 2*count > max_file_bytes or 2*count > max_workspace_bytes:
@@ -147,23 +154,20 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
         output.write(bytes(HEADER.size))
         current = samples = 0
 
-        def emit(plane, tx, ty, reference):
-            nonlocal current, samples
-            check_cancel()
+        def encode(plane, tx, ty, reference):
+            check = check_cancel if lanes == 1 else lambda: None
             size = metadata.planes[plane]
             x, y = tx*TILE_SIZE, ty*TILE_SIZE
             w, h = min(TILE_SIZE, size.width-x), min(TILE_SIZE, size.height-y)
             if not isinstance(reference, np.ndarray) or reference.dtype != np.uint8 or reference.shape != (h, w, 3):
                 raise EPError("EP source returned a different pixel shape or precision.")
             at = starts[plane] + ty*size.columns + tx
-            if seen[at]:
-                raise EPError("Duplicate streaming EP tile.")
             tile = np.full((TILE_SIZE, TILE_SIZE, 3), 255, np.uint8)
             tile[:h, :w] = reference
             volume = plane < len(metadata.levels)
             bits = metadata.channel_bits if volume else None
             solid = uniform_record(reference, channel_bits=bits) if records else None
-            color = uniform_rgb(tile) if uniform_cache.limit and w == h == TILE_SIZE else None
+            color = uniform_rgb(tile) if lanes == 1 and uniform_cache.limit and w == h == TILE_SIZE else None
             cache_key = (volume, *color) if color is not None else None
             cached = uniform_cache.get(cache_key) if cache_key is not None else None
             choice = proof = None
@@ -181,22 +185,19 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
             elif lossy and volume:
                 if metadata.channel_bits is not None:
                     payload, choice = encode_precision_tile(tile, w, h, metadata.channel_bits,
-                        metadata.maximum_nrmse_percent, distance=jxl_distance, check_cancel=check_cancel)
+                        metadata.maximum_nrmse_percent, distance=jxl_distance, check_cancel=check)
                 elif records and metadata.maximum_nrmse_percent == 5 and jxl_distance == 4:
                     payload, choice = encode_lossy_tile(tile, w, h, 5, distance=jxl_distance,
-                        check_cancel=check_cancel, _on_verified=accepted)
+                        check_cancel=check, _on_verified=accepted)
                 else:
                     payload, choice = encode_lossy_tile(tile, w, h, metadata.maximum_nrmse_percent,
-                        distance=jxl_distance, check_cancel=check_cancel)
+                        distance=jxl_distance, check_cancel=check)
             else:
                 payload = encode_tile(tile)
             if records:
                 if cached is None and solid is None:
                     payload = wrap_jxl(payload)
-                storage['solid_tiles' if payload[0] == 1 else 'jxl_tiles'] += 1
-            if lossy and volume:
-                choices[choice] = choices.get(choice, 0) + 1
-            check_cancel()
+            check()
             if not 2 <= len(payload) <= MAX_TILE_BYTES:
                 raise EPError("Encoded EP tile exceeds its payload bound.")
             if cached is None:
@@ -206,12 +207,24 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
                     decoded = decode_record(payload, w, h, channel_bits=bits)
                 else:
                     decoded = decode_precision_tile(payload, bits) if bits is not None else decode_tile(payload)
-            if quality is not None:
-                quality.add(plane, x, y, reference, decoded[:h, :w])
-            elif not np.array_equal(tile, decoded):
+            if quality is None and not np.array_equal(tile, decoded):
                 raise EPError("Lossless streaming EP tile is not exact.")
             if cache_key is not None and cached is None:
                 uniform_cache.put(cache_key, payload, decoded, choice)
+            return at, plane, x, y, reference, decoded, payload, choice
+
+        def commit(result):
+            nonlocal current, samples
+            at, plane, x, y, reference, decoded, payload, choice = result
+            if seen[at]:
+                raise EPError("Duplicate streaming EP tile.")
+            h, w = reference.shape[:2]
+            if records:
+                storage['solid_tiles' if payload[0] == 1 else 'jxl_tiles'] += 1
+            if lossy and plane < len(metadata.levels):
+                choices[choice] = choices.get(choice, 0) + 1
+            if quality is not None:
+                quality.add(plane, x, y, reference, decoded[:h, :w])
             offset = spool.tell()
             if len(payload) > min(max_workspace_bytes, max_file_bytes-payload_at) - offset:
                 raise EPError("EP compressed spool exceeded its reserved budget.")
@@ -225,8 +238,13 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
             samples += w*h*3
             progress(current, count*3)
 
-        stats = stream_pyramid(metadata, read_source_plane, emit,
-            max_pending_bytes=max_pending_bytes, check_cancel=check_cancel)
+        with (single_threaded_decode() if threads == 1 else nullcontext()), \
+                ordered_tiles(lanes, encode, commit, check_cancel) as submit:
+            def emit(plane, tx, ty, pixels):
+                # The source may reuse its array as soon as emit returns.
+                submit(plane, tx, ty, pixels.copy() if lanes > 1 else pixels)
+            stats = stream_pyramid(metadata, read_source_plane, emit,
+                max_pending_bytes=max_pending_bytes, check_cancel=check_cancel)
         if current != count or not all(seen):
             raise EPError("Streaming EP did not cover every tile.")
         quality_report = quality.report() if quality is not None else None
@@ -278,7 +296,8 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
                 current += 1
                 progress(current, count*3)
 
-            verification.validate_all_tiles(check_cancel, inspect_tile=inspect)
+            with single_threaded_decode() if threads == 1 else nullcontext():
+                verification.validate_all_tiles(check_cancel, inspect_tile=inspect, _replay_lanes=lanes)
             if verified != count:
                 raise EPError("Final EP verification missed tiles.")
         check_cancel()
@@ -304,7 +323,7 @@ def write_ep_streaming_artifact(path, metadata, read_source_plane, *, max_file_b
     result = dict(sha256=digest.hexdigest(), size_bytes=total, tile_count=count, verified=True,
         rgb_sample_count=samples, rgb_sse=0, rgb_nrmse_percent=0.0,
         reference="caller-supplied canonical sRGB planes; padded pixels excluded", codec=identity, registered=False,
-        streaming=dict(**stats, uniform_cache=uniform_cache.info(), compressed_spool_bytes=frozen_spool[2],
+        streaming=dict(**stats, codec_lanes=lanes, uniform_cache=uniform_cache.info(), compressed_spool_bytes=frozen_spool[2],
             directory_and_pixel_bindings_bytes=len(entries)+len(pixel_hashes)+len(seen),
             verification="live-reference quality plus uncached final-file decoded-pixel SHA256 replay"))
     if records:

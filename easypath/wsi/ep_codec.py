@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import threading
 
@@ -47,7 +47,8 @@ def decode_tile(payload: bytes, *, native=None) -> np.ndarray:
     # precision and animation shapes before allocating the decoded image.
     requested = 1 if getattr(_decode_context, "single_threaded", False) else 2
     try:
-        with decode_lanes(requested) as threads:
+        budget = nullcontext(1) if getattr(_decode_context, "writer_lane", False) else decode_lanes(requested)
+        with budget as threads:
             if native is not None:
                 pixels = native.decode(payload, 8, threads)
                 if (not isinstance(pixels, np.ndarray) or pixels.shape != (TILE_SIZE, TILE_SIZE, 3)

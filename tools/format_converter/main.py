@@ -18,6 +18,8 @@ def main(argv):
     parser.add_argument("--loss", type=int, choices=range(16), default=5)
     parser.add_argument("--distance", type=int, choices=range(1, 16), default=4)
     parser.add_argument("--assume-srgb", action="store_true")
+    parser.add_argument("--parallel-generate", action=argparse.BooleanOptionalAction, default=True,
+                        help="Parallel EP generation (default on; disable to use at most two threads)")
     parser.add_argument("--facts", type=Path)
     parser.add_argument("--gui-smoke", action="store_true")
     parser.add_argument("--version", action="version", version="EasyPath Format Converter 0.1.0")
@@ -44,24 +46,25 @@ def main(argv):
             parser.error("Choose a destination with --destination")
         try:
             print(convert(cfg.one, cfg.destination, cfg.name or cfg.one.stem, cfg.format,
-                bits=cfg.bits, loss=cfg.loss, distance=cfg.distance, assume_srgb=cfg.assume_srgb, facts=cfg.facts))
+                bits=cfg.bits, loss=cfg.loss, distance=cfg.distance, assume_srgb=cfg.assume_srgb, facts=cfg.facts,
+                parallel_generate=cfg.parallel_generate))
         except Exception as exc:
             print(str(exc), file=sys.stderr)
             return 1
         return 0
     stop_t = C.CFUNCTYPE(C.c_int)
     prog_t = C.CFUNCTYPE(None, C.c_double)
-    callback_t = C.CFUNCTYPE(C.c_int, *([C.c_char_p]*4), *([C.c_int]*4), C.c_char_p,
+    callback_t = C.CFUNCTYPE(C.c_int, *([C.c_char_p]*4), *([C.c_int]*5), C.c_char_p,
                              stop_t, prog_t, C.c_void_p, C.c_int)
     @callback_t
-    def run(source, folder, name, fmt, bits, loss, distance, srgb, facts, stop, progress, errorbuf, size):
+    def run(source, folder, name, fmt, bits, loss, distance, srgb, parallel, facts, stop, progress, errorbuf, size):
         def check():
             if stop():
                 raise InterruptedError("Conversion canceled.")
         try:
             convert(source.decode(), folder.decode(), name.decode(), fmt.decode(),
                     bits=bits, loss=loss, distance=distance, assume_srgb=bool(srgb),
-                    facts=facts.decode() or None, stop=check, progress=progress)
+                    parallel_generate=bool(parallel), facts=facts.decode() or None, stop=check, progress=progress)
             return 0
         except Exception as exc:
             msg = str(exc).encode("utf8", "replace")[:size-1] + b"\0"
