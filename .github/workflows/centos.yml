@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
-      image: quay.io/centos/centos@sha256:0ae0c1755d508338bd29af1d9c38e38aa6d98d34b637826dd1f1d932888147c1
+      image: quay.io/centos/centos@sha256:4749356721783432b676d1af390d3c67df1a59e6de5831d6d5ca8b619ef005ec
     env:
       EXPECTED_TARGET: centos-stream9-x64
       EASYPATH_APPIMAGE_RUNTIME: /tmp/easypath-centos-appimage-runtime

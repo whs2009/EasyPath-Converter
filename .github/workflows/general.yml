@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [VERSION, '.github/workflows/general.yml']
+    paths: [VERSION, '.github/workflows/general.yml', '.github/workflows/centos.yml']
 permissions:
   contents: read
 jobs:
