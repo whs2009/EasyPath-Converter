@@ -19,6 +19,34 @@ Use the SHA-256 file in the CentOS row to verify that AppImage, or use the check
 
 On Windows, compare `Get-FileHash .\<filename> -Algorithm SHA256` with the published checksum. On macOS use `shasum -a 256`, then open the DMG. On Ubuntu or CentOS use `sha256sum` and give the AppImage execute permission before launching it. No Python installation is needed for packaged downloads. Follow your organization's signing and execution policies.
 
+## Which output should I choose?
+
+| Goal | Choose | What stays the same |
+|---|---|---|
+| A smaller working copy for the EasyPath tools | EP at the default 8-bit, 5% setting | Slide coordinates and supported planes; the pixel encoding is **lossy** |
+| Reproducible access to the original decoded RGB8 samples | EP, 8 bits and 0% | The canonical decoded pixels, not the scanner's original compressed bytes |
+| Exchange with a compatible pyramid reader | Tiled pyramidal TIFF | Losslessly encoded rendered pixels |
+| Exchange microscopy instances with a DICOM WSI system | DICOM microscopy | Verified spatial information and supplied acquisition facts; keep the entire output directory |
+
+This is a **conversion tool**, not a scanner archive or a CT/MR converter. Keep the original file, companion directories, color profile and acquisition records. If you need to place two different sections in registration, start with [Manipulator](https://github.com/whs2009/EasyPath-Manipulator) instead.
+
+## First conversion
+
+1. Start with a copy of a supported slide. Create an empty output directory, choose **Add files** and set a new stem such as `teaching_section`.
+2. Keep **Parallel generate** on for a dedicated conversion station. Switch it off if another job needs most of the CPU. This changes the EP worker budget, not the selected precision.
+3. Choose EP, check the color-profile decision and run the conversion. Open the result in Viewer. Compare a tissue edge, the center and a high-detail region at matching magnifications. Check the frame count for a stack.
+4. If you need to preserve decoded RGB8 values, repeat under a **different stem** with 8 bits and 0% error. Compare file size and pixel values, not just a thumbnail.
+
+### Terminal example
+
+On Ubuntu x86-64, with an existing writable `output` directory and a supported color-managed input:
+
+```sh
+./EasyPath-Format-Converter-ubuntu-x64.AppImage --one ./section.svs --destination ./output --name section_rgb --format ep --bits 8 --loss 0 --parallel-generate
+```
+
+Use the corresponding executable name for your platform. Quote paths with spaces. `--no-parallel-generate` limits EP work to two threads. Use `--assume-srgb` only for an unprofiled source you have confirmed is sRGB. When an input fails, check reader support, profile, permissions, destination name and free space before retrying. Never remove the source to free space during a conversion.
+
 ## Convert slides
 
 1. Open **Add files** and select one or more supported scanner WSIs. Keep MRXS companions together. General uses OpenSlide for supported scanner formats (including NDPI, SVS, MRXS, SCN and BIF); it also accepts supported EP and tiled/focal TIFF inputs. Output support does not imply DICOM is a converter input.
@@ -32,6 +60,17 @@ On Windows, compare `Get-FileHash .\<filename> -Algorithm SHA256` with the publi
 ## Understand EP
 
 Read the [byte-level EP specification](docs/ep-format.md) and [minimal independent writer](docs/minimal_ep.py) for the header, metadata, tile index, precision, JPEG XL/solid records, memory layout and stack envelope. [Preliminary benchmarks](docs/preliminary-benchmarks.md) report original and output sizes, conversion time and matched original-SDK versus EP tissue reads for NDPI, MRXS, iSyntax, BIF and four SVS slides. Broader validation is planned.
+
+## The four standalone tools
+
+| Task | Application | Result |
+|---|---|---|
+| Inspect a slide, stack, signal, table or movie | [Viewer](https://github.com/whs2009/EasyPath-Viewer) | Local display and review |
+| Mark regions or record observations | [Annotator](https://github.com/whs2009/EasyPath-Annotator) | Companion files beside the source |
+| Change a slide's storage format | [Converter](https://github.com/whs2009/EasyPath-Converter) | A new EP, pyramidal TIFF or DICOM WSI output |
+| Align serial sections or arrange fragments | [Manipulator](https://github.com/whs2009/EasyPath-Manipulator) | A registered multi-frame slide or montage |
+
+Download the **application** for your operating system, not GitHub's source ZIP. Each packaged tool runs locally without an EasyPath account. Keep originals and companion files together. Use a writable destination for outputs, and treat images, metadata, annotations and exported views as sensitive data.
 
 ## Scope and licensing
 
